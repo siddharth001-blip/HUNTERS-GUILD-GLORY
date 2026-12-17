@@ -1,5 +1,5 @@
 # ============================================================
-# ZX24  —  homor_rudp.py  (ALL BUGS FIXED)
+# HUNTERS GUILD GLORY — homor_rudp.py
 # TEA-CBC + USE_ACTIVE_SKILL (cmd 248) + role equip
 # ============================================================
 import asyncio

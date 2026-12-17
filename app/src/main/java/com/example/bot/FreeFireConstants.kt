@@ -8,7 +8,9 @@ object FreeFireConstants {
     const val DEFAULT_VERSION_CODE = "2019121229"
     const val GA_SV = "1794926872"
     const val UNITY_VERSION = "2018.4.12f1"
-    const val DEFAULT_VERCFG_SIGN = "1.ca0297f5195a4bdf"
+    const val DEFAULT_VERCFG_SIGN = "1.7808b26c4b1c200c"
+    const val OB55_VERCFG_SIGN_IND = "1.6168622e0868ddbd"
+    const val OB55_VERCFG_SIGN_GLOBAL = "1.7808b26c4b1c200c"
 
     const val URL_VERSION_CHECK = "https://version.ggwhitehawk.com/live/ver.php"
     const val URL_GUEST_REGISTER = "https://100067.connect.garena.com/api/v2/oauth/guest:register"

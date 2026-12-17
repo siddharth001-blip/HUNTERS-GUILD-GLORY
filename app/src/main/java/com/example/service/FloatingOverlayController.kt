@@ -9,7 +9,10 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
+import android.text.SpannableStringBuilder
+import android.text.Spanned
 import android.text.TextUtils
+import android.text.style.ForegroundColorSpan
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -19,11 +22,14 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import com.example.R
+import com.example.bot.BotLogEntry
 import com.example.bot.BotRuntimeStatus
 import com.example.bot.EngineSnapshot
 import com.example.bot.GuildJoinState
+import com.example.bot.LogLevel
 import kotlin.math.abs
 
 class FloatingOverlayController(
@@ -48,6 +54,11 @@ class FloatingOverlayController(
     private var activityStatusBadge: TextView? = null
     private var squadStatusBadge: TextView? = null
     private var glorySummaryText: TextView? = null
+    private var consoleHeaderCount: TextView? = null
+    private var consoleScrollView: ScrollView? = null
+    private var consoleLogsContainer: LinearLayout? = null
+    private var consoleEmptyView: TextView? = null
+    private var lastRenderedLogSignature: String = ""
     private var startActionBtn: TextView? = null
     private var stopActionBtn: TextView? = null
 
@@ -94,6 +105,11 @@ class FloatingOverlayController(
         activityStatusBadge = null
         squadStatusBadge = null
         glorySummaryText = null
+        consoleHeaderCount = null
+        consoleScrollView = null
+        consoleLogsContainer = null
+        consoleEmptyView = null
+        lastRenderedLogSignature = ""
         startActionBtn = null
         stopActionBtn = null
         bubbleContainer = null
@@ -246,7 +262,7 @@ class FloatingOverlayController(
             background = panelBg
             elevation = dp(14).toFloat()
             setPadding(dp(12), dp(10), dp(12), dp(12))
-            layoutParams = LinearLayout.LayoutParams(dp(274), LinearLayout.LayoutParams.WRAP_CONTENT)
+            layoutParams = LinearLayout.LayoutParams(dp(288), LinearLayout.LayoutParams.WRAP_CONTENT)
         }
         expandedPanelContainer = root
 
@@ -374,6 +390,83 @@ class FloatingOverlayController(
         glorySummaryText = gloryInfo
         root.addView(
             gloryInfo,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(7) },
+        )
+
+        // Live Protocol Console Panel (mirrors ConsoleScreen inside floating overlay)
+        val consoleBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(Color.parseColor("#E6070204"))
+                setStroke(dp(1), Color.parseColor("#471425"))
+            }
+        }
+        val consoleHdr = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        val consoleTitle = TextView(context).apply {
+            text = "LIVE CONSOLE"
+            setTextColor(Color.parseColor("#00F0FF"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.MONOSPACE
+        }
+        val consoleCount = TextView(context).apply {
+            text = "(0)"
+            setTextColor(Color.parseColor("#D6A8B2"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.END
+        }
+        consoleHeaderCount = consoleCount
+        consoleHdr.addView(consoleTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        consoleHdr.addView(consoleCount, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        consoleBox.addView(consoleHdr)
+
+        val logScroll = ScrollView(context).apply {
+            isVerticalScrollBarEnabled = true
+            isNestedScrollingEnabled = true
+        }
+        consoleScrollView = logScroll
+
+        val logList = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+        consoleLogsContainer = logList
+
+        val emptyTv = TextView(context).apply {
+            text = "No logs yet — tap START"
+            setTextColor(Color.parseColor("#8F5C6A"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+            typeface = Typeface.MONOSPACE
+            setPadding(0, dp(4), 0, dp(2))
+        }
+        consoleEmptyView = emptyTv
+        logList.addView(emptyTv)
+
+        logScroll.addView(logList)
+        consoleBox.addView(
+            logScroll,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(106),
+            ).apply { topMargin = dp(4) },
+        )
+        root.addView(
+            consoleBox,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -533,6 +626,8 @@ class FloatingOverlayController(
         val targetLabel = formatCompactGlory(snapshot.config.targetGlory)
         glorySummaryText?.text = "Live: ${snapshot.liveMatches} | Done: ${snapshot.totalMatchesCompleted} | +${snapshot.sessionGlory}/$targetLabel"
 
+        bindConsoleLogs(snapshot.logs)
+
         (expandedPanelContainer?.background as? GradientDrawable)?.setStroke(
             dp(2),
             Color.parseColor(if (snapshot.isRunning) activityVisual.accentHex else "#FF173A"),
@@ -561,6 +656,92 @@ class FloatingOverlayController(
                 setStroke(dp(1), Color.parseColor("#FF7A94"))
             }
         }
+    }
+
+    private fun bindConsoleLogs(logs: List<BotLogEntry>) {
+        val container = consoleLogsContainer ?: return
+        consoleHeaderCount?.text = "(${logs.size})"
+        val recent = if (logs.size > 14) logs.takeLast(14) else logs
+        val sig = "${logs.size}:${recent.lastOrNull()?.id ?: -1L}"
+        if (sig == lastRenderedLogSignature) return
+        lastRenderedLogSignature = sig
+
+        container.removeAllViews()
+        if (recent.isEmpty()) {
+            val emptyTv = consoleEmptyView ?: TextView(context).apply {
+                text = "No logs yet — tap START"
+                setTextColor(Color.parseColor("#8F5C6A"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f)
+                typeface = Typeface.MONOSPACE
+                setPadding(0, dp(4), 0, dp(2))
+            }.also { consoleEmptyView = it }
+            container.addView(emptyTv)
+            return
+        }
+
+        for (entry in recent) {
+            val rowTv = TextView(context).apply {
+                text = formatConsoleLine(entry)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.2f)
+                typeface = Typeface.MONOSPACE
+                setLineSpacing(0f, 1.08f)
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(5).toFloat()
+                    setColor(Color.parseColor("#16070C"))
+                }
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(3) }
+            }
+            container.addView(rowTv)
+        }
+        consoleScrollView?.post {
+            consoleScrollView?.fullScroll(View.FOCUS_DOWN)
+        }
+    }
+
+    private fun formatConsoleLine(entry: BotLogEntry): CharSequence {
+        val sb = SpannableStringBuilder()
+        val timeText = "${entry.time} "
+        sb.append(timeText)
+        sb.setSpan(
+            ForegroundColorSpan(Color.parseColor("#8F5C6A")),
+            0,
+            timeText.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+
+        val tagStart = sb.length
+        val tagText = "[${entry.level.tag}] "
+        sb.append(tagText)
+        sb.setSpan(
+            ForegroundColorSpan(Color.parseColor(logColorHex(entry.level))),
+            tagStart,
+            sb.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+
+        val msgStart = sb.length
+        sb.append(entry.message)
+        sb.setSpan(
+            ForegroundColorSpan(Color.parseColor("#F8E8EC")),
+            msgStart,
+            sb.length,
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+        )
+        return sb
+    }
+
+    private fun logColorHex(level: LogLevel): String = when (level) {
+        LogLevel.GLORY -> "#FFB800"
+        LogLevel.MATCH -> "#00FF94"
+        LogLevel.SQUAD -> "#C084FC"
+        LogLevel.SUCCESS -> "#00F0FF"
+        LogLevel.WARNING -> "#FF9E3D"
+        LogLevel.ERROR -> "#FF3D5E"
+        LogLevel.INFO -> "#D6A8B2"
     }
 
     private data class VisualBadge(

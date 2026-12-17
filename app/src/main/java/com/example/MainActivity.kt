@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -37,6 +38,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -78,6 +82,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +101,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -105,6 +111,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.bot.BotRuntimeStatus
 import com.example.bot.EngineSnapshot
 import com.example.bot.GuildJoinState
+import com.example.bot.LogLevel
 import com.example.ui.CommandScreen
 import com.example.ui.ConsoleScreen
 import com.example.ui.GloryViewModel
@@ -128,6 +135,7 @@ import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonCyanContainer
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.StartGreen
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.VioletSquad
@@ -523,7 +531,7 @@ private fun InAppFloatingHud(
                         offsetY += dragAmount.y
                     }
                 }
-                .widthIn(min = 256.dp, max = 282.dp)
+                .widthIn(min = 274.dp, max = 304.dp)
                 .testTag("inapp_floating_panel"),
             shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(containerColor = CarbonSurface.copy(alpha = 0.96f)),
@@ -613,6 +621,120 @@ private fun InAppFloatingHud(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                     )
+                }
+
+                // Live Console Log Box inside In-App Floating HUD
+                val recentLogs = remember(state.logs) { state.logs.takeLast(14) }
+                val floatingLogListState = rememberLazyListState()
+                LaunchedEffect(recentLogs.size, recentLogs.lastOrNull()?.id) {
+                    if (recentLogs.isNotEmpty()) {
+                        floatingLogListState.animateScrollToItem(recentLogs.lastIndex)
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = ObsidianBg.copy(alpha = 0.92f),
+                    border = BorderStroke(1.dp, BorderGlow),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("floating_console_box"),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "LIVE CONSOLE",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                ),
+                                color = NeonCyan,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                text = "(${state.logs.size})",
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                ),
+                                color = TextSecondary,
+                            )
+                        }
+                        if (recentLogs.isEmpty()) {
+                            Text(
+                                text = "No logs yet — tap START",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontSize = 10.sp,
+                                ),
+                                color = TextMuted,
+                            )
+                        } else {
+                            LazyColumn(
+                                state = floatingLogListState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(106.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                items(recentLogs, key = { it.id }) { entry ->
+                                    val tagColor = when (entry.level) {
+                                        LogLevel.GLORY -> MoltenGold
+                                        LogLevel.MATCH -> MintLive
+                                        LogLevel.SQUAD -> VioletSquad
+                                        LogLevel.SUCCESS -> NeonCyan
+                                        LogLevel.WARNING -> GloryOrange
+                                        LogLevel.ERROR -> CrimsonStop
+                                        LogLevel.INFO -> TextSecondary
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(CarbonElevated.copy(alpha = 0.7f), RoundedCornerShape(5.dp))
+                                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.Top,
+                                    ) {
+                                        Text(
+                                            text = entry.time,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 9.5.sp,
+                                                lineHeight = 12.sp,
+                                            ),
+                                            color = TextMuted,
+                                        )
+                                        Text(
+                                            text = "[${entry.level.tag}]",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 9.5.sp,
+                                                lineHeight = 12.sp,
+                                            ),
+                                            color = tagColor,
+                                            fontWeight = FontWeight.Bold,
+                                        )
+                                        Text(
+                                            text = entry.message,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontFamily = JetBrainsMonoFontFamily,
+                                                fontSize = 9.5.sp,
+                                                lineHeight = 12.sp,
+                                            ),
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Row(

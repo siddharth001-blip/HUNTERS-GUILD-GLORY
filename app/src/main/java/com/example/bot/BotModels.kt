@@ -11,8 +11,8 @@ enum class GamePackage(
         displayName = "Free Fire",
         shortName = "FF Normal",
         packageId = "com.dts.freefireth",
-        defaultVersion = "1.134.14",
-        defaultVersionCode = "2019121269",
+        defaultVersion = "1.132.21",
+        defaultVersionCode = "2019121229",
     ),
     FREE_FIRE_MAX(
         displayName = "Free Fire MAX",
@@ -25,7 +25,7 @@ enum class GamePackage(
         displayName = "Free Fire India",
         shortName = "FF India",
         packageId = "com.garena.game.ffi",
-        defaultVersion = "1.134.14",
+        defaultVersion = "1.132.21",
         defaultVersionCode = "2019121269",
     );
 
@@ -106,12 +106,23 @@ object HunterNaming {
     }
 
     fun candidateNames(botNumber: Int): List<String> {
-        val primary = formatBotName(botNumber)
-        val extraSup = toSuperscript((10..99).random())
-        val smallCaps = "\u029C\u1D1C\u0274\u1D1B\u1D07\u0280\uA731${toSuperscript(botNumber)}"
-        val asciiNum = "HUNTERS$botNumber"
-        val asciiTag = "HUNTERS_${botNumber}${(10..99).random()}".take(12)
-        return listOf(primary, "$primary$extraSup", smallCaps, asciiNum, asciiTag)
+        val sup = toSuperscript(botNumber)
+        val primary = formatBotName(botNumber) // HUNTERS¹
+        val letters = "abcdefghijklmnopqrstuvwxyz"
+        fun randLetters(len: Int): String = buildString(len) {
+            repeat(len) { append(letters.random()) }
+        }
+        val supTailLen = (12 - primary.length).coerceIn(2, 3)
+        return listOf(
+            primary,
+            "HUNTERS\u30E1$sup".take(12),          // HUNTERSメ¹ (verified 200 OK)
+            "HUNTERS\u30FB$sup".take(12),          // HUNTERS・¹ (verified 200 OK)
+            "HUNTERS\u30C3$sup".take(12),          // HUNTERSッ¹
+            "$primary${randLetters(supTailLen)}".take(12),
+            "$primary${randLetters(supTailLen)}".take(12),
+            "$primary${randLetters(supTailLen)}".take(12),
+            "\u029C\u1D1C\u0274\u1D1B\u1D07\u0280\uA731\u30FB$sup${randLetters(1)}".take(12),
+        ).distinct()
     }
 }
 
@@ -136,7 +147,7 @@ data class BotAccount(
     val aesAkHex: String = "",
     val ivIHex: String = "",
     val releaseVersion: String = "OB55",
-    val clientVersion: String = "1.134.14",
+    val clientVersion: String = "1.132.21",
     val status: BotRuntimeStatus = BotRuntimeStatus.IDLE,
     val statusDetail: String = "Offline",
     val matchesPlayed: Int = 0,

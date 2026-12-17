@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-ZX24 BR RANK GLORY — Non-Active & Fast Guest Account Generator
-Integrated from Guest Generator reference for ZX24 Web System.
-Default: 4 accounts, ZX24 prefix, Non-Active mode.
+HUNTERS GUILD GLORY — Active & Fast Guest Account Generator
+Integrated from Guest Generator reference for HUNTERS System.
+Default: 4 accounts, HUNTERS¹²³ sequential naming, Active mode.
 """
 
 import hmac
@@ -60,9 +60,9 @@ class Config:
         "SAC": "es", "LK": "en", "VN": "vi", "BR": "pt", "NA": "en"
     }
 
-    BRAND = "ZX24"
-    PASSWORD_PREFIX = "ZX24"
-    NICK_PREFIX = "zx24"
+    BRAND = "HUNTERS"
+    PASSWORD_PREFIX = "RX11"
+    NICK_PREFIX = "HUNTERS"
 
 
 # Regional IP pools for authentic MajorLogin registration
@@ -120,7 +120,8 @@ KEYSTREAM = bytes([0x30,0x30,0x30,0x32,0x30,0x31,0x37,0x30,0x30,0x30,0x30,0x30,0
 
 _VERSION_CONFIG_CACHE: Dict[str, Tuple[str, str, str, str, str]] = {}
 _VERCFG_SIGN_CACHE: Dict[str, str] = {}
-DEFAULT_VERCFG_SIGN = "1.ca0297f5195a4bdf"
+DEFAULT_VERCFG_SIGN = "1.7808b26c4b1c200c"
+IND_VERCFG_SIGN = "1.6168622e0868ddbd"
 
 
 def now_str() -> str:
@@ -242,15 +243,63 @@ def _save_device_entry(uid_key: str, device_id: str, client_ip: str, dev_tuple: 
         pass
 
 
-def generate_random_name(prefix: str = "zx24") -> str:
-    clean_pfx = (prefix or "zx24").strip().rstrip("_")
-    chars = string.ascii_uppercase + string.digits
-    suffix = "".join(random.choices(chars, k=5))
-    return f"{clean_pfx}_{suffix}"
+_SUP_DIGITS = {"0": "\u2070", "1": "\u00B9", "2": "\u00B2", "3": "\u00B3", "4": "\u2074", "5": "\u2075", "6": "\u2076", "7": "\u2077", "8": "\u2078", "9": "\u2079"}
+_SUP_REV_DIGITS = {v: k for k, v in _SUP_DIGITS.items()}
+_HUNTER_NAME_LOCK = None
+
+
+def _to_sup(num: int) -> str:
+    return "".join(_SUP_DIGITS.get(ch, ch) for ch in str(max(1, int(num))))
+
+
+def _next_hunter_seq() -> int:
+    global _HUNTER_NAME_LOCK
+    if _HUNTER_NAME_LOCK is None:
+        import threading
+        _HUNTER_NAME_LOCK = threading.Lock()
+    with _HUNTER_NAME_LOCK:
+        nums = []
+        if os.path.exists(Config.ACCOUNTS_FILE):
+            try:
+                with open(Config.ACCOUNTS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f) or []
+                for a in data:
+                    nm = str(a.get("name") or a.get("nickname") or "")
+                    if nm.startswith("HUNTERS"):
+                        d = "".join(_SUP_REV_DIGITS.get(c, "") for c in nm[len("HUNTERS"):])
+                        if d.isdigit():
+                            nums.append(int(d))
+            except Exception:
+                pass
+        nxt = max(nums or [0]) + 1
+        return nxt
+
+
+def hunter_name_candidates(seq_num: int, prefix: str = "HUNTERS") -> List[str]:
+    clean = (prefix or "HUNTERS").strip().rstrip("_")
+    sup = _to_sup(seq_num)
+    if clean.upper() in ("HUNTERS", "HUNTER"):
+        cands = [
+            f"HUNTERS{sup}",
+            f"HUNTERS\u30e1{sup}",
+            f"HUNTERS\u30fb{sup}",
+            f"HUNTERS\u30c3{sup}",
+        ]
+        for _ in range(3):
+            sfx = "".join(random.choices(string.ascii_lowercase + string.digits, k=2))
+            cands.append(f"HUNTERS{sup}{sfx}")
+        return cands
+    sfx = "".join(random.choices(string.ascii_lowercase + string.digits, k=3))
+    return [f"{clean}{sup}", f"{clean}\u30fb{sup}", f"{clean}_{sfx}"]
+
+
+def generate_random_name(prefix: str = "HUNTERS", seq_num: Optional[int] = None) -> str:
+    n = seq_num if seq_num is not None else _next_hunter_seq()
+    return hunter_name_candidates(n, prefix)[0]
 
 
 def generate_password() -> str:
-    return hashlib.sha256((str(uuid.uuid4()) + str(time.time())).encode()).hexdigest().upper()
+    return "RX11_" + "".join(random.choices(string.ascii_letters + string.digits, k=8))
 
 
 def fetch_version_config(region: str = "BD", session: Optional[requests.Session] = None) -> Tuple[str, str, str, str, str]:
@@ -272,13 +321,10 @@ def fetch_version_config(region: str = "BD", session: Optional[requests.Session]
         if r.status_code == 200:
             j = r.json()
             server_url = j.get("server_url") or "https://loginbp.ppmainecoonghj.com/"
-            remote_version = j.get("remote_version") or "1.132.21"
-            latest_release = j.get("latest_release_version") or "OB55"
             gops = [u.strip() for u in j.get("gop_url", "").split(";") if u.strip()]
             gop_1 = gops[0] if gops else "https://ffmconnect.ppmainecoonghj.com"
-            if j.get("vercfg_sign"):
-                _VERCFG_SIGN_CACHE[reg] = str(j["vercfg_sign"])
-            res = (latest_release, remote_version, server_url, gop_1, app_version)
+            # Pin OB55 / 1.132.21 to match verified FIELD_22 & MajorLogin protocol
+            res = ("OB55", "1.132.21", server_url, gop_1, app_version)
     except Exception:
         pass
 
@@ -334,53 +380,144 @@ def build_login_and_data_payloads(
         ip_pool = REGIONAL_IPS.get(reg_upper, REGIONAL_IPS["BD"])
         client_ip = random.choice(ip_pool)
 
-    major_login = dict(_REAL_CLIENT_PROFILE)
-    area_city, area_state = random.choice(REGIONAL_AREAS.get(reg_upper, REGIONAL_AREAS["BD"]))
-    major_login[90] = area_city
-    major_login[91] = area_state
-    major_login[107] = _VERCFG_SIGN_CACHE.get(reg_upper, DEFAULT_VERCFG_SIGN)
-    if isinstance(device_profile, dict):
-        if device_profile.get("system_software"): major_login[8] = str(device_profile["system_software"])
-        if device_profile.get("gpu_renderer"): major_login[17] = str(device_profile["gpu_renderer"])
-        if device_profile.get("gpu_version"): major_login[18] = str(device_profile["gpu_version"])
-        if device_profile.get("model"): major_login[25] = str(device_profile["model"])
-    major_login.update({
-        3:   now_str_val,
-        4:   "free fire",
-        5:   1 if plat_str in ("1", "4") else plat_int,
-        7:   str(game_version),
-        11:  "WIFI",
-        19:  device_id,
-        20:  client_ip,
-        21:  lang_code,
-        22:  str(open_id),
-        23:  plat_str,
-        29:  str(access_token),
-        30:  1,
-        42:  "WIFI",
-        73:  2,
-        76:  1,
-        78:  3,
-        79:  2,
-        81:  "64",
-        83:  "2019121229",
-        85:  3,
-        86:  "OpenGLES2",
-        87:  4095,
-        88:  plat_int,
-        92:  random.randint(5000, 9000),
-        93:  "android",
-        95:  111207,
-        97:  1,
-        98:  1,
-        99:  plat_str,
-        100: plat_str,
-        102: _FIELD_102_BYTES,
-    })
-
-    get_login_data = dict(major_login)
-    get_login_data[99] = "0"
-    get_login_data[103] = 1
+    is_ind = reg_upper in ("IND", "IN")
+    major_login: Dict[Any, Any] = {}
+    if is_ind:
+        major_login.update({
+            3:   now_str_val,
+            4:   "free fire",
+            5:   1 if plat_str in ("1", "4") else plat_int,
+            7:   "1.132.21",
+            8:   "Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)",
+            9:   "Handheld",
+            10:  "airtel",
+            11:  "CarrierDataNetwork",
+            12:  2340,
+            13:  1080,
+            14:  "295",
+            15:  "ARM64 FP ASIMD AES | 2200 | 8",
+            16:  5586,
+            17:  "Mali-G57 MC2",
+            18:  "OpenGL ES 3.2 v1.r38p1",
+            19:  device_id,
+            20:  client_ip,
+            21:  "en",
+            22:  str(open_id),
+            23:  plat_str,
+            24:  "Handheld",
+            25:  "samsung SM-A155F",
+            26:  "IND",
+            29:  str(access_token),
+            30:  1,
+            41:  "airtel",
+            42:  "4G",
+            57:  "7428b253defc164018c604a1ebbfebdf",
+            60:  108009,
+            61:  3859,
+            62:  5023,
+            64:  3987,
+            65:  108009,
+            66:  3987,
+            67:  108009,
+            70:  4,
+            73:  3,
+            74:  "/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/lib/arm64",
+            76:  3,
+            77:  "dd9d4c174e0472d34b7fd34bd5924bc9|/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/base.apk",
+            78:  3,
+            79:  2,
+            81:  "64",
+            83:  "2019121269",
+            85:  3,
+            86:  "OpenGLES2",
+            87:  8191,
+            88:  plat_int,
+            90:  "Coimbatore",
+            91:  "TN",
+            92:  9570,
+            93:  "android",
+            94:  "KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H",
+            95:  111207,
+            96:  '{"cur_rate":null,"support_etc2":false}',
+            97:  1,
+            99:  plat_str,
+            100: plat_str,
+            104: 11921,
+            105: 1,
+            106: "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87",
+            107: IND_VERCFG_SIGN,
+        })
+        get_login_data = dict(major_login)
+        get_login_data[99] = "0"
+    else:
+        area_city, area_state = random.choice(REGIONAL_AREAS.get(reg_upper, REGIONAL_AREAS["BD"]))
+        major_login.update({
+            3:   now_str_val,
+            4:   "free fire",
+            5:   1 if plat_str in ("1", "4") else plat_int,
+            7:   "1.132.21",
+            8:   "Android OS 15 / API-35 (HONORLGN-L42/9.0.0.226C636E10R2P2)",
+            9:   "Handheld",
+            10:  "airtel",
+            11:  "CarrierDataNetwork",
+            12:  1610,
+            13:  720,
+            14:  "272",
+            15:  "ARM64 FP ASIMD AES | 5606 | 8",
+            16:  7659,
+            17:  "Adreno (TM) 610",
+            18:  "OpenGL ES 3.2 V@0615.98 (GIT@0c393b63cf, I94e2bd5684, 1746191168) (Date:05/02/25)",
+            19:  device_id,
+            20:  client_ip,
+            21:  "en",
+            22:  str(open_id),
+            23:  plat_str,
+            24:  "Handheld",
+            25:  "HONOR LGN-LX2",
+            26:  reg_upper,
+            29:  str(access_token),
+            30:  1,
+            41:  "airtel",
+            42:  "2G",
+            57:  "7428b253defc164018c604a1ebbfebdf",
+            60:  105308,
+            61:  77339,
+            62:  2425,
+            64:  77467,
+            65:  105308,
+            66:  77467,
+            67:  105308,
+            73:  2,
+            74:  "/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/lib/arm64",
+            76:  1,
+            77:  "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/base.apk",
+            78:  3,
+            79:  2,
+            81:  "64",
+            83:  "2019121229",
+            85:  3,
+            86:  "OpenGLES2",
+            87:  4095,
+            88:  plat_int,
+            90:  area_city,
+            91:  area_state,
+            92:  random.randint(5000, 9000),
+            93:  "android",
+            94:  "KqsHTykz1XBsfccARJSxYfdKw6dK6AInm/WiC1b9HlKGY07MKTY1Ox4IlqPSh0HL7zhh8rOXQaA5iQO8RQnaFYqWqVMogItwQCHAtpYtwIyhWJzQ",
+            95:  111207,
+            96:  '{"cur_rate":[60,90,120],"support_etc2":false}',
+            97:  1,
+            99:  plat_str,
+            100: plat_str,
+            102: bytes.fromhex("4a00124f025c0f0231"),
+            103: 1,
+            104: 44246,
+            105: 1,
+            106: "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|ac2c27398b1d5d95a4b6b6e04fa94066",
+            107: DEFAULT_VERCFG_SIGN,
+        })
+        get_login_data = dict(major_login)
+        get_login_data[99] = "0"
 
     cipher1 = AES.new(Config.AES_KEY, AES.MODE_CBC, Config.AES_IV)
     enc_ml = cipher1.encrypt(pad(create_proto(major_login), AES.block_size))
@@ -480,7 +617,7 @@ class GarenaClient:
         hdrs = {
             "Accept": "*/*",
             "Accept-Encoding": "deflate, gzip",
-            "Authorization": "Bearer ",
+            "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/x-www-form-urlencoded",
             "ReleaseVersion": str(release_v),
             "User-Agent": f"UnityPlayer/{Config.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
@@ -492,7 +629,11 @@ class GarenaClient:
             try:
                 resp = self.session.post(url, headers=hdrs, data=payload, verify=False, timeout=8)
                 if resp.status_code == 200:
-                    return True
+                    dec = decode_protobuf_dict(resp.content)
+                    if ("1" in dec or "3" in dec) and "9" not in dec:
+                        return True
+                    # Field 9 without 1/3 means nickname taken or invalid -> caller tries next candidate
+                    return False
             except Exception:
                 time.sleep(0.1)
         return False
@@ -649,11 +790,12 @@ class AccountGenerator:
     def create_one(
         cls,
         region: str = "BD",
-        prefix: str = "zx24",
+        prefix: str = "HUNTERS",
         session: Optional[requests.Session] = None,
         custom_password: Optional[str] = None,
         output_filename: Optional[str] = None,
         active_mode: bool = True,
+        seq_num: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
         """
         Creates one Free Fire Guest account.
@@ -675,6 +817,7 @@ class AccountGenerator:
 
         release_v, game_version, login_url, gop_url, app_version = fetch_version_config(region, api.session)
         lang = Config.REGION_LANG.get(region.upper(), "en")
+        bot_seq = seq_num if seq_num is not None else _next_hunter_seq()
 
         for _attempt in range(3):
             try:
@@ -705,13 +848,18 @@ class AccountGenerator:
                 _save_device_entry(uid, device_id, client_ip, dev_tuple=dev_tuple)
                 _save_device_entry(open_id, device_id, client_ip, dev_tuple=dev_tuple)
 
-                # 3. Payloads & MajorRegister
+                # 3. Payloads & MajorRegister (try sequential HUNTERS candidates if name is taken)
                 major_payload, login_payload = build_login_and_data_payloads(
                     access_token, open_id, platform, game_version, lang, region, client_ip, device_id=device_id, device_profile=dev_prof
                 )
 
-                nick = generate_random_name(prefix)
-                mreg_ok = api.major_register(release_v, access_token, open_id, nick, game_version, login_url, lang)
+                nick = ""
+                mreg_ok = False
+                for cand in hunter_name_candidates(bot_seq, prefix):
+                    if api.major_register(release_v, access_token, open_id, cand, game_version, login_url, lang):
+                        nick = cand
+                        mreg_ok = True
+                        break
                 if not mreg_ok:
                     continue
 
@@ -887,22 +1035,24 @@ class AccountGenerator:
         cls,
         count: int = 4,
         region: str = "BD",
-        prefix: str = "zx24",
+        prefix: str = "HUNTERS",
         active_mode: bool = True,
         callback=None,
     ) -> List[Dict[str, Any]]:
         """
-        Generate multiple accounts (Default: 4 accounts, ZX24 prefix, Active mode).
+        Generate multiple accounts (Default: 4 accounts, HUNTERS¹..⁴ sequential naming, Active mode).
         """
         results: List[Dict[str, Any]] = []
         if callback:
             mode_label = "Active" if active_mode else "Non-Active"
-            callback(f"🚀 Initializing ZX24 {mode_label} Guest Generation ({count} accounts, Region: {region})...")
+            callback(f"🚀 Initializing HUNTERS {mode_label} Guest Generation ({count} accounts, Region: {region})...")
 
+        start_seq = _next_hunter_seq()
         for idx in range(1, count + 1):
+            seq_num = start_seq + idx - 1
             if callback:
-                callback(f"⌛ [Account {idx}/{count}] Generating guest credentials ({prefix}_)...")
-            acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode)
+                callback(f"⌛ [Account {idx}/{count}] Generating guest credentials ({generate_random_name(prefix, seq_num)})...")
+            acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode, seq_num=seq_num)
             if acc:
                 results.append(acc)
                 if callback:
@@ -910,24 +1060,24 @@ class AccountGenerator:
             else:
                 if callback:
                     callback(f"⚠️ [Account {idx}/{count}] Generation failed, retrying...")
-                retry_acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode)
+                retry_acc = cls.create_one(region=region, prefix=prefix, active_mode=active_mode, seq_num=seq_num)
                 if retry_acc:
                     results.append(retry_acc)
                     if callback:
                         callback(f"✅ [Account {idx}/{count}] Created: {retry_acc.get('name')} | UID: {retry_acc.get('uid')}")
 
         if callback:
-            callback(f"🎉 Generated {len(results)}/{count} ZX24 accounts successfully.")
+            callback(f"🎉 Generated {len(results)}/{count} HUNTERS accounts successfully.")
         return results
 
 
 if __name__ == "__main__":
     print("=" * 60)
-    print("  TZR DEVELOPER — GUEST ACCOUNT GENERATOR")
+    print("  HUNTERS GUILD GLORY — GUEST ACCOUNT GENERATOR")
     print("=" * 60)
     def _print_cb(msg):
         print(f"[*] {msg}")
-    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="zx24", callback=_print_cb)
+    res = AccountGenerator.generate_batch(count=4, region="BD", prefix="HUNTERS", callback=_print_cb)
     print(f"\nCompleted! Generated {len(res)} accounts.")
     for r in res:
         print(f"UID: {r['uid']} | Password: {r['password']} | Name: {r['name']}")

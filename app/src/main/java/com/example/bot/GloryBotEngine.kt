@@ -171,7 +171,7 @@ object GloryBotEngine {
                     deviceMap.putAll(devices)
                     joinedClanPairs.addAll(joined)
                     val maxExistingSeq = accounts.mapNotNull { HunterNaming.extractBotNumber(it.nickname) }.maxOrNull() ?: 0
-                    val resolvedNextSeq = maxOf(header.nextBotSeq, maxExistingSeq + 1, accounts.size + 1)
+                    val resolvedNextSeq = if (accounts.isEmpty()) 1 else maxOf(header.nextBotSeq, maxExistingSeq + 1, accounts.size + 1)
                     nextBotSeq.set(resolvedNextSeq)
                     if (resolvedNextSeq != header.nextBotSeq) {
                         store.saveNextBotSeq(resolvedNextSeq)
@@ -204,7 +204,11 @@ object GloryBotEngine {
     }
 
     private fun allocateNextBotNumber(): Int {
-        val used = _state.value.bots
+        val currentBots = _state.value.bots
+        if (currentBots.isEmpty()) {
+            nextBotSeq.set(1)
+        }
+        val used = currentBots
             .mapNotNull { HunterNaming.extractBotNumber(it.nickname) }
             .toHashSet()
         var seq = nextBotSeq.getAndIncrement()
@@ -547,6 +551,7 @@ object GloryBotEngine {
                 region = cfg.region,
                 clanId = cid,
                 previous = _state.value.clanInfo,
+                preferredServerUrl = tokenBot.serverUrl,
             )
             if (live != null) {
                 _state.update { it.copy(clanInfo = live) }
@@ -672,6 +677,7 @@ object GloryBotEngine {
                         region = curCfg.region,
                         clanId = cid,
                         previous = _state.value.clanInfo,
+                        preferredServerUrl = tokenBot.serverUrl,
                     )
                     if (live != null) {
                         _state.update { it.copy(clanInfo = live) }
@@ -805,7 +811,12 @@ object GloryBotEngine {
                             cur
                         }
                     }
-                    val (joinedOk, msg) = apiClient.joinClan(activeBot.jwtToken, cid, cfg.region)
+                    val (joinedOk, msg) = apiClient.joinClan(
+                        jwtToken = activeBot.jwtToken,
+                        clanId = cid,
+                        region = cfg.region,
+                        preferredServerUrl = activeBot.serverUrl,
+                    )
                     if (joinedOk) {
                         joinedClanPairs.add(pairKey)
                         engineScope.launch { storage?.saveJoinedClans(joinedClanPairs.toSet()) }

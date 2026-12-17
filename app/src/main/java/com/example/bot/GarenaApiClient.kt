@@ -205,7 +205,7 @@ class GarenaApiClient {
             }
         }
 
-        val appVer = gamePackage.defaultVersion
+        val appVer = FreeFireConstants.DEFAULT_GAME_VERSION
         var result = VersionConfig(
             releaseVersion = FreeFireConstants.RELEASE_VER,
             remoteVersion = appVer,
@@ -233,8 +233,6 @@ class GarenaApiClient {
                     val json = JSONObject(bytes.toString(Charsets.UTF_8))
                     val serverUrl = json.optString("server_url").trim().trimEnd('/')
                     if (serverUrl.isNotBlank()) {
-                        val remoteVer = json.optString("remote_version").ifBlank { appVer }
-                        val releaseVer = json.optString("latest_release_version").ifBlank { FreeFireConstants.RELEASE_VER }
                         val gopRaw = json.optString("gop_url")
                         val gop1 = gopRaw.split(";").map { it.trim().trimEnd('/') }.firstOrNull { it.isNotEmpty() }
                             ?: "https://100067.connect.garena.com"
@@ -242,9 +240,10 @@ class GarenaApiClient {
                         vercfgSignCache[reg] = sign
                         registerHostFromUrl(serverUrl)
                         registerHostFromUrl(gop1)
+                        // Pin OB55 / 1.132.21 to match embedded OB55 GGRE blobs & MajorLogin profile
                         result = VersionConfig(
-                            releaseVersion = releaseVer,
-                            remoteVersion = remoteVer,
+                            releaseVersion = FreeFireConstants.RELEASE_VER,
+                            remoteVersion = FreeFireConstants.DEFAULT_GAME_VERSION,
                             loginUrl = serverUrl,
                             gopUrl = gop1,
                             appVersion = appVer,
@@ -293,7 +292,7 @@ class GarenaApiClient {
     suspend fun registerGuest(
         password: String,
         region: String = "BD",
-        appVersion: String = "1.134.14",
+        appVersion: String = "1.132.21",
         gopUrl: String = "https://100067.connect.garena.com",
         routeOffset: Int = 0,
         onRoute: (String) -> Unit = {},
@@ -489,7 +488,7 @@ class GarenaApiClient {
         password: String,
         preferV2: Boolean = false,
         region: String = "BD",
-        appVersion: String = "1.134.14",
+        appVersion: String = "1.132.21",
         apiBaseUrl: String = "https://100067.connect.garena.com",
     ): TokenGrantOutcome = withContext(Dispatchers.IO) {
         if (preferV2) {
@@ -543,6 +542,7 @@ class GarenaApiClient {
             22 to FreeFireConstants.MINI_FIELD_22_BYTES,
         )
         // Profile B matches br_engine.py (FIELD_22_BYTES + Bearer + field 16=2 + 20/21)
+        val protoGameVer = FreeFireConstants.DEFAULT_GAME_VERSION
         val fieldsB = linkedMapOf<Int, Any?>(
             1 to nickname,
             2 to accessToken,
@@ -554,15 +554,17 @@ class GarenaApiClient {
             14 to field14,
             15 to lang,
             16 to 2,
-            20 to gameVersion,
+            20 to protoGameVer,
             21 to 1,
             22 to FreeFireConstants.FIELD_22_BYTES,
         )
 
         val profiles = listOf(
             Triple(fieldsA, "Bearer $accessToken", "application/octet-stream".toMediaType()),
-            Triple(fieldsB, "Bearer", "application/x-www-form-urlencoded".toMediaType()),
+            Triple(fieldsB, "Bearer ", "application/x-www-form-urlencoded".toMediaType()),
         )
+        val unityUa = "UnityPlayer/${FreeFireConstants.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)"
+        val effectiveRel = FreeFireConstants.RELEASE_VER
 
         var lastError = "MajorRegister rejected"
         for ((fields, authHeader, media) in profiles) {
@@ -574,16 +576,36 @@ class GarenaApiClient {
                     .header("Connection", "Keep-Alive")
                     .header("Accept", "*/*")
                     .header("Authorization", authHeader)
-                    .header("ReleaseVersion", releaseVersion)
-                    .header("User-Agent", buildMsdkUa(region, gameVersion))
+                    .header("ReleaseVersion", effectiveRel)
+                    .header("User-Agent", unityUa)
                     .header("X-GA", "v1 1")
                     .header("X-GA-SV", (System.currentTimeMillis() / 1000L).toString())
                     .header("X-Unity-Version", FreeFireConstants.UNITY_VERSION)
                     .post(encPayload.toRequestBody(media))
                     .build()
                 val (code, bytes) = executeRequest(req)
-                if (code == 200) return@withContext true to ""
+                if (code == 200) {
+                    val map = ProtoAndCrypto.decodeProtoMulti(bytes)
+                    val statusFlag = map[1]?.firstOrNull().asLong()
+                    val hasAccountId = map.containsKey(3)
+                    if (statusFlag == 1L || hasAccountId) {
+                        return@withContext true to ""
+                    }
+                    // Field 9 means Garena rejected the requested nickname and suggested another
+                    val suggested = map[9]?.firstOrNull().asString()
+                    if (!suggested.isNullOrBlank()) {
+                        return@withContext false to "NAME_TAKEN ($suggested)"
+                    }
+                    if (bytes.isEmpty()) {
+                        return@withContext true to ""
+                    }
+                    lastError = "MajorRegister unconfirmed (${bytes.size}B)"
+                    continue
+                }
                 val errText = bytes.toString(Charsets.UTF_8).trim().take(100)
+                if (errText.contains("ACCOUNT_EXIST", ignoreCase = true)) {
+                    return@withContext true to ""
+                }
                 lastError = "HTTP $code: ${errText.ifBlank { "rejected" }}"
                 if (errText.contains("DIRTY_NAME", ignoreCase = true) || errText.contains("NAME", ignoreCase = true)) {
                     return@withContext false to lastError
@@ -621,7 +643,7 @@ class GarenaApiClient {
             3 to nowUtc,
             4 to "free fire",
             5 to (if (platform == "1" || platform == "4") 1 else platInt),
-            7 to gameVersion,
+            7 to FreeFireConstants.DEFAULT_GAME_VERSION,
             8 to device.systemSoftware,
             9 to "Handheld",
             10 to "airtel",
@@ -635,7 +657,7 @@ class GarenaApiClient {
             18 to device.gpuVersion,
             19 to device.uniqueDeviceId,
             20 to device.clientIp,
-            21 to langCode,
+            21 to "en",
             22 to openId,
             23 to platform,
             24 to "Handheld",
@@ -646,22 +668,29 @@ class GarenaApiClient {
             41 to "airtel",
             42 to if (isIndia) "4G" else "WIFI",
             57 to "7428b253defc164018c604a1ebbfebdf",
-            60 to if (isIndia) 108009 else 107339,
-            61 to if (isIndia) 3859 else 98183,
-            62 to if (isIndia) 5023 else 2477,
-            63 to 673,
-            64 to if (isIndia) 3987 else 98311,
-            65 to if (isIndia) 108009 else 107339,
-            66 to if (isIndia) 3987 else 98311,
-            67 to if (isIndia) 108009 else 107339,
-            73 to if (device.processorDetails.contains("ARM64", ignoreCase = true)) 3 else 2,
-            74 to "/data/app/~~cXks8_q21Wm61sLpm1Mwkw==/$pkgName-lib/lib/arm64",
+            60 to if (isIndia) 108009 else 105308,
+            61 to if (isIndia) 3859 else 77339,
+            62 to if (isIndia) 5023 else 2425,
+            64 to if (isIndia) 3987 else 77467,
+            65 to if (isIndia) 108009 else 105308,
+            66 to if (isIndia) 3987 else 77467,
+            67 to if (isIndia) 108009 else 105308,
+            73 to if (isIndia) 3 else 2,
+            74 to if (isIndia) {
+                "/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/lib/arm64"
+            } else {
+                "/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/lib/arm64"
+            },
             76 to if (isIndia) 3 else 1,
-            77 to "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/$pkgName/base.apk",
+            77 to if (isIndia) {
+                "dd9d4c174e0472d34b7fd34bd5924bc9|/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/base.apk"
+            } else {
+                "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/base.apk"
+            },
             78 to 3,
             79 to 2,
             81 to "64",
-            83 to verCode,
+            83 to if (isIndia) "2019121269" else "2019121229",
             85 to 3,
             86 to "OpenGLES2",
             87 to if (isIndia) 8191 else 4095,
@@ -673,25 +702,36 @@ class GarenaApiClient {
             94 to if (isIndia) {
                 "KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H"
             } else {
-                "KqsHTwUcsotzm7T5wpHoa7zprR/0nb96MPMDflVhet3xaqMVtM9nR8cyff0bn0DL/AqN+M57YFwW+60+kUocBgoAwICMqslgRX9NHghmHqoVcF9O"
+                "KqsHTykz1XBsfccARJSxYfdKw6dK6AInm/WiC1b9HlKGY07MKTY1Ox4IlqPSh0HL7zhh8rOXQaA5iQO8RQnaFYqWqVMogItwQCHAtpYtwIyhWJzQ"
             },
             95 to 111207,
-            96 to """{"cur_rate":[50,30,60,90,120],"support_etc2":false}""",
+            96 to if (isIndia) {
+                """{"cur_rate":null,"support_etc2":false}"""
+            } else {
+                """{"cur_rate":[60,90,120],"support_etc2":false}"""
+            },
             97 to 1,
-            98 to 1,
             99 to platform,
             100 to platform,
-            102 to ProtoAndCrypto.createProto(mapOf(8 to 3602980918476556118L)),
-            104 to if (isIndia) 11921 else 25589,
+            104 to if (isIndia) 11921 else 44246,
             105 to 1,
             106 to if (isIndia) {
                 "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87"
             } else {
-                "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|a4332cb1c1a84e51dd77441e4856ed5a"
+                "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|ac2c27398b1d5d95a4b6b6e04fa94066"
             },
-            107 to (vercfgSignCache[regUpper] ?: FreeFireConstants.DEFAULT_VERCFG_SIGN),
+            107 to if (isIndia) {
+                FreeFireConstants.OB55_VERCFG_SIGN_IND
+            } else {
+                FreeFireConstants.OB55_VERCFG_SIGN_GLOBAL
+            },
         )
-        if (isIndia) baseFields[70] = 4
+        if (isIndia) {
+            baseFields[70] = 4
+        } else {
+            baseFields[102] = ProtoAndCrypto.hexToBytes("4a00124f025c0f0231")
+            baseFields[103] = 1
+        }
 
         val loginDataFields = LinkedHashMap(baseFields)
         loginDataFields[99] = "0"
@@ -1186,16 +1226,27 @@ class GarenaApiClient {
         }
     }
 
-    suspend fun joinClan(jwtToken: String, clanId: String, region: String): Pair<Boolean, String> =
-        withContext(Dispatchers.IO) {
-            val cidNum = clanId.trim().toLongOrNull() ?: return@withContext false to "Invalid Clan UID"
-            val effectiveRegion = extractRegionFromJwt(jwtToken, region)
-            val baseUrl = FreeFireConstants.regionBaseUrl(effectiveRegion).trimEnd('/')
+    suspend fun joinClan(
+        jwtToken: String,
+        clanId: String,
+        region: String,
+        preferredServerUrl: String = "",
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val cidNum = clanId.trim().toLongOrNull() ?: return@withContext false to "Invalid Clan UID"
+        val effectiveRegion = extractRegionFromJwt(jwtToken, region)
+        val raw = ProtoAndCrypto.encodeVarint(0x08L) + ProtoAndCrypto.encodeVarint(cidNum)
+        val enc = ProtoAndCrypto.aesCbcEncrypt(raw)
+        val media = "application/octet-stream".toMediaType()
+        val bases = buildList {
+            val pref = preferredServerUrl.trim().trimEnd('/')
+            if (pref.startsWith("http")) add(pref)
+            val fallback = FreeFireConstants.regionBaseUrl(effectiveRegion).trimEnd('/')
+            if (fallback !in this) add(fallback)
+        }
+        var lastMsg = "Join clan error"
+        for (baseUrl in bases) {
             registerHostFromUrl(baseUrl)
-            val raw = ProtoAndCrypto.encodeVarint(0x08L) + ProtoAndCrypto.encodeVarint(cidNum)
-            val enc = ProtoAndCrypto.aesCbcEncrypt(raw)
             val host = baseUrl.removePrefix("https://").removePrefix("http://").substringBefore("/")
-            val media = "application/octet-stream".toMediaType()
             try {
                 val req = Request.Builder()
                     .url("$baseUrl/RequestJoinClan")
@@ -1215,74 +1266,85 @@ class GarenaApiClient {
                 if (msg.contains("ALREADY_IN", ignoreCase = true)) {
                     return@withContext true to "ALREADY_IN"
                 }
-                false to "HTTP $code: $msg"
+                lastMsg = "HTTP $code: $msg"
             } catch (e: Exception) {
-                false to (e.message ?: "Join clan error")
+                lastMsg = e.message ?: "Join clan error"
             }
         }
+        false to lastMsg
+    }
 
     suspend fun fetchClanInfoLive(
         jwtToken: String,
         region: String,
         clanId: String,
         previous: ClanInfo?,
+        preferredServerUrl: String = "",
     ): ClanInfo? = withContext(Dispatchers.IO) {
         val cidNum = clanId.trim().toLongOrNull() ?: return@withContext null
-        val baseUrl = FreeFireConstants.regionBaseUrl(region).trimEnd('/')
-        val host = baseUrl.removePrefix("https://").removePrefix("http://").substringBefore("/")
         val reqProto = ProtoAndCrypto.createProto(mapOf(1 to cidNum, 2 to 1))
         val payload = ProtoAndCrypto.aesCbcEncrypt(reqProto)
         val media = "application/x-www-form-urlencoded".toMediaType()
-
-        try {
-            val req = Request.Builder()
-                .url("$baseUrl/GetClanMainPageInfo")
-                .header("User-Agent", "UnityPlayer/${FreeFireConstants.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)")
-                .header("Accept", "*/*")
-                .header("Authorization", "Bearer $jwtToken")
-                .header("X-GA", "v1 1")
-                .header("X-GA-SV", (System.currentTimeMillis() / 1000L).toString())
-                .header("ReleaseVersion", FreeFireConstants.RELEASE_VER)
-                .header("X-Unity-Version", FreeFireConstants.UNITY_VERSION)
-                .header("Host", host)
-                .post(payload.toRequestBody(media))
-                .build()
-            val (code, bytes) = executeRequest(req)
-            if (code != 200 || bytes.size < 10) return@withContext null
-            val root = ProtoAndCrypto.decodeProtoMulti(bytes)
-            val guildBytes = root[1]?.firstOrNull().asBytes() ?: return@withContext null
-            val gi = ProtoAndCrypto.decodeProtoMulti(guildBytes)
-            val clanName = gi[2]?.firstOrNull().asString() ?: ""
-            val decodedCid = gi[1]?.firstOrNull().asLong()?.toString() ?: clanId
-            if (clanName.isBlank() && gi[1] == null) return@withContext null
-
-            val totalAct = gi[36]?.firstOrNull().asLong() ?: 0L
-            val weeklyAct = gi[37]?.firstOrNull().asLong() ?: 0L
-            val prevTotal = previous?.totalGlory?.takeIf { it > 0L && it <= totalAct } ?: totalAct
-            val prevWeekly = previous?.weeklyGlory?.takeIf { it > 0L && it <= weeklyAct } ?: weeklyAct
-
-            return@withContext ClanInfo(
-                clanId = decodedCid,
-                clanName = clanName.ifBlank { "Guild $decodedCid" },
-                captainUid = gi[4]?.firstOrNull().asLong() ?: 0L,
-                level = (gi[5]?.firstOrNull().asLong() ?: 1L).toInt(),
-                capacity = (gi[6]?.firstOrNull().asLong() ?: 55L).toInt(),
-                memberCount = (gi[7]?.firstOrNull().asLong() ?: 0L).toInt(),
-                slogan = gi[12]?.firstOrNull().asString()
-                    ?: gi[11]?.firstOrNull().asString()
-                    ?: "",
-                region = gi[13]?.firstOrNull().asString() ?: region,
-                honorPoints = gi[39]?.firstOrNull().asLong() ?: 0L,
-                totalGlory = totalAct,
-                weeklyGlory = weeklyAct,
-                totalGained = (previous?.totalGained ?: 0L) + maxOf(0L, totalAct - prevTotal),
-                weeklyGained = (previous?.weeklyGained ?: 0L) + maxOf(0L, weeklyAct - prevWeekly),
-                updatedAtMs = System.currentTimeMillis(),
-                isLive = true,
-            )
-        } catch (_: Exception) {
-            null
+        val bases = buildList {
+            val pref = preferredServerUrl.trim().trimEnd('/')
+            if (pref.startsWith("http")) add(pref)
+            val fallback = FreeFireConstants.regionBaseUrl(region).trimEnd('/')
+            if (fallback !in this) add(fallback)
         }
+
+        for (baseUrl in bases) {
+            registerHostFromUrl(baseUrl)
+            val host = baseUrl.removePrefix("https://").removePrefix("http://").substringBefore("/")
+            try {
+                val req = Request.Builder()
+                    .url("$baseUrl/GetClanMainPageInfo")
+                    .header("User-Agent", "UnityPlayer/${FreeFireConstants.UNITY_VERSION} (UnityWebRequest/1.0, libcurl/8.5.0-DEV)")
+                    .header("Accept", "*/*")
+                    .header("Authorization", "Bearer $jwtToken")
+                    .header("X-GA", "v1 1")
+                    .header("X-GA-SV", (System.currentTimeMillis() / 1000L).toString())
+                    .header("ReleaseVersion", FreeFireConstants.RELEASE_VER)
+                    .header("X-Unity-Version", FreeFireConstants.UNITY_VERSION)
+                    .header("Host", host)
+                    .post(payload.toRequestBody(media))
+                    .build()
+                val (code, bytes) = executeRequest(req)
+                if (code != 200 || bytes.size < 10) continue
+                val root = ProtoAndCrypto.decodeProtoMulti(bytes)
+                val guildBytes = root[1]?.firstOrNull().asBytes() ?: continue
+                val gi = ProtoAndCrypto.decodeProtoMulti(guildBytes)
+                val clanName = gi[2]?.firstOrNull().asString() ?: ""
+                val decodedCid = gi[1]?.firstOrNull().asLong()?.toString() ?: clanId
+                if (clanName.isBlank() && gi[1] == null) continue
+
+                val totalAct = gi[36]?.firstOrNull().asLong() ?: 0L
+                val weeklyAct = gi[37]?.firstOrNull().asLong() ?: 0L
+                val prevTotal = previous?.totalGlory?.takeIf { it > 0L && it <= totalAct } ?: totalAct
+                val prevWeekly = previous?.weeklyGlory?.takeIf { it > 0L && it <= weeklyAct } ?: weeklyAct
+
+                return@withContext ClanInfo(
+                    clanId = decodedCid,
+                    clanName = clanName.ifBlank { "Guild $decodedCid" },
+                    captainUid = gi[4]?.firstOrNull().asLong() ?: 0L,
+                    level = (gi[5]?.firstOrNull().asLong() ?: 1L).toInt(),
+                    capacity = (gi[6]?.firstOrNull().asLong() ?: 55L).toInt(),
+                    memberCount = (gi[7]?.firstOrNull().asLong() ?: 0L).toInt(),
+                    slogan = gi[12]?.firstOrNull().asString()
+                        ?: gi[11]?.firstOrNull().asString()
+                        ?: "",
+                    region = gi[13]?.firstOrNull().asString() ?: region,
+                    honorPoints = gi[39]?.firstOrNull().asLong() ?: 0L,
+                    totalGlory = totalAct,
+                    weeklyGlory = weeklyAct,
+                    totalGained = (previous?.totalGained ?: 0L) + maxOf(0L, totalAct - prevTotal),
+                    weeklyGained = (previous?.weeklyGained ?: 0L) + maxOf(0L, weeklyAct - prevWeekly),
+                    updatedAtMs = System.currentTimeMillis(),
+                    isLive = true,
+                )
+            } catch (_: Exception) {
+            }
+        }
+        null
     }
 
     suspend fun confirmFriendRequest(

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 # ===================================================================
-#  ZX24 BR RANK GLORY BOT (Create  Invite  Accept  PK  In-Game)
+#  HUNTERS GUILD GLORY BOT (Create  Invite  Accept  PK  In-Game)
 # ===================================================================
 import sys, asyncio, httpx, random, json, socket, struct, time, os, uuid
 import itertools, secrets, traceback, base64, collections, math
@@ -179,7 +179,7 @@ def bypass_human_reconnect_delay(attempt):
     if not (SAFE_PLAY_MODE and BYPASS_TIMING_JITTER): return min(attempt * 0.5, 2.0)
     return max(0.05, min(attempt * 0.5, 2.0) + random.uniform(-0.4, 0.7))
 
-# =========================== GUEST GEN (ZX24_) ===========================
+# =========================== GUEST GEN (HUNTERS) ===========================
 GEN_uVer = "2018.4.12f1"
 GEN_GameVer = "1.132.21"
 GEN_ReleaseVer = "OB55"
@@ -234,18 +234,40 @@ def _gen_veraddr():
         timeout=15, verify=False,
     )
     d = r.json()
-    Ob = d["remote_version"]
-    Ver = d["latest_release_version"]
     LoginBp = d["server_url"].replace("https://", "").replace("http://", "").rstrip("/")
-    return Ver, Ob, LoginBp
+    return "OB55", "1.132.21", LoginBp
 
 
-GEN_NAME_PREFIX = "zx24_"        #  naye accounts is prefix se banenge
+GEN_NAME_PREFIX = "HUNTERS"
+_GEN_SUP_DIGITS = {"0": "\u2070", "1": "\u00B9", "2": "\u00B2", "3": "\u00B3", "4": "\u2074", "5": "\u2075", "6": "\u2076", "7": "\u2077", "8": "\u2078", "9": "\u2079"}
+_GEN_SUP_REV = {v: k for k, v in _GEN_SUP_DIGITS.items()}
+_GEN_SEQ_COUNTER = 0
 
 
-def _gen_name():
-    chars = string.ascii_lowercase + string.digits
-    return GEN_NAME_PREFIX + ''.join(random.choices(chars, k=4))
+def _gen_next_seq():
+    global _GEN_SEQ_COUNTER
+    nums = []
+    if os.path.exists(ACCOUNTS_FILE):
+        try:
+            with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f) or []
+            for a in data:
+                nm = str(a.get("name") or a.get("nickname") or "")
+                if nm.startswith("HUNTERS"):
+                    d = "".join(_GEN_SUP_REV.get(c, "") for c in nm[len("HUNTERS"):])
+                    if d.isdigit():
+                        nums.append(int(d))
+        except Exception:
+            pass
+    _GEN_SEQ_COUNTER = max([_GEN_SEQ_COUNTER] + nums) + 1
+    return _GEN_SEQ_COUNTER
+
+
+def _gen_name(seq_num=None):
+    n = seq_num if seq_num is not None else _gen_next_seq()
+    sup = "".join(_GEN_SUP_DIGITS.get(c, c) for c in str(max(1, int(n))))
+    tag = GEN_NAME_PREFIX.strip().rstrip("_") or "HUNTERS"
+    return f"{tag}{sup}"
 
 
 def _gen_pwd():
@@ -376,7 +398,7 @@ def _gen_majreg(nick, access_tok, open_id, pwd, host, ob):
         "User-Agent": GEN_UaUnity,
         "Accept": "*/*",
         "Accept-Encoding": "deflate, gzip",
-        "Authorization": "Bearer",
+        "Authorization": f"Bearer {access_tok}",
         "X-GA": "v1 1",
         "X-GA-SV": str(int(time.time())),
         "ReleaseVersion": GEN_ReleaseVer,
@@ -423,40 +445,46 @@ def _gen_save_account(uid, pwd):
 
 
 def _gen_one_account(ver, ob, host):
-    """Sync: garena reg + token grant + MajorRegister. Returns (uid, pwd, nick, reg_ok).
-    BR_ACCOUNT_DIRTY_NAME aane pe naam ke alag formats try karta hai."""
+    """Sync: garena reg + token grant + MajorRegister. Returns (uid, pwd, nick, reg_ok)."""
     Uid, Pwd, Sig = _gen_reg(ver)
     AccessTok, OpenId = _gen_accs(Uid, Pwd, ver)
 
-    sfx = ''.join(random.choices(string.ascii_lowercase + string.digits, k=4))
-    tag = GEN_NAME_PREFIX.strip().rstrip("_")   # "zx24"
+    seq_n = _gen_next_seq()
+    sup = "".join(_GEN_SUP_DIGITS.get(c, c) for c in str(seq_n))
+    tag = GEN_NAME_PREFIX.strip().rstrip("_") or "HUNTERS"
+    sfx = ''.join(random.choices(string.ascii_lowercase + string.digits, k=2))
     candidates = [
-        f"{tag}_{sfx}",      # zx24_1e47   direct ye (server accept karta hai)
-        f"{tag}{sfx}",       # zx241e47   (fallback)
-        f"vai_{sfx}",        # fallback (proven)
+        f"{tag}{sup}",
+        f"{tag}\u30e1{sup}",
+        f"{tag}\u30fb{sup}",
+        f"{tag}\u30c3{sup}",
+        f"{tag}{sup}{sfx}",
     ]
 
     reg_ok = False
-    Nick = candidates[-1]
+    Nick = candidates[0]
     for cand in candidates:
         Resp = _gen_majreg(cand, AccessTok, OpenId, Pwd, host, ob)
         if Resp.status_code == 200:
-            Nick = cand
-            reg_ok = True
-            break
+            dec = decode_protobuf_dict(Resp.content) or {}
+            if ("1" in dec or "3" in dec or 1 in dec or 3 in dec) and ("9" not in dec and 9 not in dec):
+                Nick = cand
+                reg_ok = True
+                break
+            print(f"  MajReg    => 200 | name taken/rejected: '{cand}'")
+            continue
         try:
             err_txt = Resp.text[:100]
         except Exception:
             err_txt = "<no body>"
         print(f"  MajReg    => {Resp.status_code} | {err_txt} | rejected: '{cand}'")
-        # naam ke alawa koi aur error (version/config) -> aage retry bekaar hai
         if "DIRTY_NAME" not in err_txt.upper():
             break
     return Uid, Pwd, Nick, reg_ok
 
 
 async def auto_generate_accounts(count=4):
-    print_info(f"GEN: {count} accounts ({GEN_NAME_PREFIX}xxxx)")
+    print_info(f"GEN: {count} accounts ({GEN_NAME_PREFIX}¹..)")
     loop = asyncio.get_running_loop()
     try:
         Ver, Ob, Host = await loop.run_in_executor(None, _gen_veraddr)
@@ -654,7 +682,7 @@ def _pb(tag, t, color=Colors.WHITE):
         if not isinstance(bot_state, _StubState):
             return
         t_str = datetime.now().strftime("%H:%M:%S")
-        print(f"  \033[38;5;242m{t_str}\033[0m {color}◆ ZX24{tag}\033[0m {t}", flush=True)
+        print(f"  \033[38;5;242m{t_str}\033[0m {color}◆ HUNTERS{tag}\033[0m {t}", flush=True)
     except Exception: pass
 
 def print_colored(t, c=Colors.WHITE):
@@ -860,7 +888,7 @@ def cache_get(uid):
                             if jwt:
                                 e = {
                                     'account_id': int(a.get("account_id") or uid),
-                                    'nickname': a.get("nickname") or a.get("name") or f"zx24_{str(uid)[-4:]}",
+                                    'nickname': a.get("nickname") or a.get("name") or f"HUNTERS{str(uid)[-4:]}",
                                     'region': a.get("region", "BD"),
                                     'level': int(a.get("level", 2) or 2),
                                     'exp': int(a.get("exp", 48) or 48),
@@ -899,7 +927,7 @@ def cache_get(uid):
                                         if jwt:
                                             e = {
                                                 'account_id': int(a.get("account_id") or uid),
-                                                'nickname': a.get("nickname") or a.get("name") or f"zx24_{str(uid)[-4:]}",
+                                                'nickname': a.get("nickname") or a.get("name") or f"HUNTERS{str(uid)[-4:]}",
                                                 'region': tdata.get("region", "BD"),
                                                 'level': int(a.get("level", 2) or 2),
                                                 'exp': int(a.get("exp", 48) or 48),
@@ -994,7 +1022,7 @@ async def get_playstore_version():
 _VER_CACHE: Dict[str, Tuple[Tuple, float]] = {}
 _VER_CACHE_LOCK = asyncio.Lock()
 _VERCFG_SIGN_CACHE: Dict[str, str] = {}
-DEFAULT_VERCFG_SIGN = "c8e41b7a93f02d56e1a94c7b8203f5d1"
+DEFAULT_VERCFG_SIGN = "1.7808b26c4b1c200c"
 
 def version_config_invalidate():
     _VER_CACHE.clear()
@@ -1008,7 +1036,7 @@ async def version_config(region="ID"):
     async with _VER_CACHE_LOCK:
         if reg in _VER_CACHE and (time.time() - _VER_CACHE[reg][1]) < 7200.0:
             return _VER_CACHE[reg][0]
-        app_version = get_app_version(reg)
+        app_version = "1.132.21"
         lang = REGION_LANG.get(reg, "en")
         url = (f"https://version.ggwhitehawk.com/live/ver.php?version={app_version}"
                f"&lang={lang}&device=android&channel=android&appstore=googleplay"
@@ -1016,18 +1044,16 @@ async def version_config(region="ID"):
         try:
             r = await client.get(url); r.raise_for_status()
             d = r.json()
-            su = d.get("server_url"); rv = d.get("remote_version"); lr = d.get("latest_release_version")
+            su = d.get("server_url")
             gops = [u.strip() for u in d.get("gop_url","").split(";") if u.strip()]
             gop_1 = gops[0] if gops else "https://ffmconnect.ppmainecoonghj.com"
-            if d.get("vercfg_sign"):
-                _VERCFG_SIGN_CACHE[reg] = str(d["vercfg_sign"])
             if su:
-                res = (lr or "OB55", rv or "1.132.21", su, gop_1, app_version)
+                res = ("OB55", "1.132.21", su, gop_1, app_version)
                 _VER_CACHE[reg] = (res, time.time())
                 return res
         except Exception as e:
             print_error(f"[VERCONFIG] {e}")
-        fallback = ("OB55", "1.132.21", "https://loginbp.ppmainecoonghj.com/", "https://ffmconnect.ppmainecoonghj.com", app_version or "1.132.21")
+        fallback = ("OB55", "1.132.21", "https://loginbp.ppmainecoonghj.com/", "https://ffmconnect.ppmainecoonghj.com", app_version)
         _VER_CACHE[reg] = (fallback, time.time())
         return fallback
 
@@ -1322,7 +1348,7 @@ REGION_PROFILES: Dict[str, Dict[str, Any]] = {
         "field_70":            4,
         "region_code_26":      "IND",
         "field_104":           11921,
-        "default_client_version": "1.134.14",
+        "default_client_version": "1.132.21",
         "play_pkg":            "com.garena.game.ffi",
     },
     "DEFAULT": {
@@ -1374,7 +1400,7 @@ def get_app_version(region: str = "ID") -> str:
     except Exception:
         return prof["default_client_version"]
 
-# ==================== BR RANKED PACKETS (match.txt / ZX24) ====================
+# ==================== BR RANKED PACKETS (HUNTERS) ====================
 # ==================== BR RANKED PACKET CONSTANTS ====================
 _BRR_14_1 = "088B823F5EADA61E020101000000000000130002001100014F7328B60F0000004676251400000000000000000000000000000000000000ff00000000cacfa16d"
 _BRR_14_3 = (
@@ -1401,7 +1427,7 @@ _BRR_14_11 = (
 )
 
 # ==================== TEAM PACKETS ====================
-def ZX24_br_create_team(key, iv, game_version="1.132.21", region="BD"):
+def HUNTERS_br_create_team(key, iv, game_version="1.132.21", region="BD"):
     # BR Ranked mode — field 14 uses BRR constants (mode 6)
     reg = str(region or "BD").upper()
     fields = {
@@ -1425,23 +1451,23 @@ def ZX24_br_create_team(key, iv, game_version="1.132.21", region="BD"):
             24: OB55_MAP_RESOURCES,
         }
     }
-    return ZX24_br_create_packet(ZX24_br_create_proto(fields).hex(), _ZX24_br_prefix(reg), key, iv)
+    return HUNTERS_br_create_packet(HUNTERS_br_create_proto(fields).hex(), _HUNTERS_br_prefix(reg), key, iv)
 
-def ZX24_br_create_proto(fields):
-    """Alias to create_proto for match.txt BR Ranked packets."""
+def HUNTERS_br_create_proto(fields):
+    """Alias to create_proto for match BR Ranked packets."""
     return create_proto(fields)
 
-def ZX24_br_create_packet(hex_data, prefix, key, iv):
-    """Alias to create_packet for match.txt BR Ranked packets."""
+def HUNTERS_br_create_packet(hex_data, prefix, key, iv):
+    """Alias to create_packet for match BR Ranked packets."""
     return create_packet(hex_data, prefix, key, iv)
 
-def _ZX24_br_prefix(region="BD"):
+def _HUNTERS_br_prefix(region="BD"):
     reg = str(region).upper() if region else "BD"
     if reg == "IND": return "0514"
     if reg == "BD": return "0519"
     return "0515"
 
-def ZX24_br_join_match(account_id, group_id, key, iv, region="BD", game_version="1.132.21"):
+def HUNTERS_br_join_match(account_id, group_id, key, iv, region="BD", game_version="1.132.21"):
     """BR Ranked - join match packet."""
     reg = str(region or "BD").upper()
     fields = {1: 4, 2: {1: int(account_id), 3: int(account_id),
@@ -1452,17 +1478,26 @@ def ZX24_br_join_match(account_id, group_id, key, iv, region="BD", game_version=
         10: str(group_id), 11: {1: "IDC3", 2: 107, 3: reg},
         13: "en", 16: "374f5219", 20: {1: 21}, 23: "a_6534489873065906362",
         24: "https://dl-sg-production.freefiremobile.com/", 27: {1: 2, 2: 4}}}
-    return ZX24_br_create_packet(ZX24_br_create_proto(fields).hex(), _ZX24_br_prefix(reg), key, iv)
+    return HUNTERS_br_create_packet(HUNTERS_br_create_proto(fields).hex(), _HUNTERS_br_prefix(reg), key, iv)
 
-def ZX24_br_start_match(account_id, key, iv, region="BD"):
+def HUNTERS_br_start_match(account_id, key, iv, region="BD"):
     """BR Ranked - start match packet."""
     reg = str(region or "BD").upper()
     fields = {1: 9, 2: {1: int(account_id), 7: {1: "IDC3", 2: 410, 3: reg}}}
-    return ZX24_br_create_packet(ZX24_br_create_proto(fields).hex(), _ZX24_br_prefix(reg), key, iv)
+    return HUNTERS_br_create_packet(HUNTERS_br_create_proto(fields).hex(), _HUNTERS_br_prefix(reg), key, iv)
 
-def ZX24_br_get_team(account_id, key, iv):
+def HUNTERS_br_get_team(account_id, key, iv):
     """BR Ranked - refresh/get team state packet."""
-    return ZX24_br_create_packet(ZX24_br_create_proto({1: 72, 2: {1: int(account_id)}}).hex(), "0515", key, iv)
+    return HUNTERS_br_create_packet(HUNTERS_br_create_proto({1: 72, 2: {1: int(account_id)}}).hex(), "0515", key, iv)
+
+# Backward-compatible aliases
+ZX24_br_create_team = HUNTERS_br_create_team
+ZX24_br_create_proto = HUNTERS_br_create_proto
+ZX24_br_create_packet = HUNTERS_br_create_packet
+_ZX24_br_prefix = _HUNTERS_br_prefix
+ZX24_br_join_match = HUNTERS_br_join_match
+ZX24_br_start_match = HUNTERS_br_start_match
+ZX24_br_get_team = HUNTERS_br_get_team
 
 
 # =========================== MAJORLOGIN / GETLOGIN ===========================
@@ -1612,137 +1647,137 @@ async def get_payload(access_token, open_id, platform, version,
     dev = get_device_for_account(str(uid_hint or open_id))
     rand_ip = dev.get("client_ip") or _mini_random_ip(reg)
     rand_ad_id = dev.get("unique_device_id") or f"Google|{uuid.uuid4()}"
-    ZX24_PAYLOAD = {}
+    HUNTER_PAYLOAD = {}
 
     if reg in ("IND", "IN"):
-        ZX24_PAYLOAD[3] = server_time_str
-        ZX24_PAYLOAD[4] = "free fire"
-        ZX24_PAYLOAD[5] = 1
-        ZX24_PAYLOAD[7] = "1.134.14"
-        ZX24_PAYLOAD[8] = "Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)"
-        ZX24_PAYLOAD[9] = "Handheld"
-        ZX24_PAYLOAD[10] = "airtel"
-        ZX24_PAYLOAD[11] = "CarrierDataNetwork"
-        ZX24_PAYLOAD[12] = 2340
-        ZX24_PAYLOAD[13] = 1080
-        ZX24_PAYLOAD[14] = "295"
-        ZX24_PAYLOAD[15] = "ARM64 FP ASIMD AES | 2200 | 8"
-        ZX24_PAYLOAD[16] = 5586
-        ZX24_PAYLOAD[17] = "Mali-G57 MC2"
-        ZX24_PAYLOAD[18] = "OpenGL ES 3.2 v1.r38p1"
-        ZX24_PAYLOAD[19] = rand_ad_id
-        ZX24_PAYLOAD[20] = rand_ip
-        ZX24_PAYLOAD[21] = "en"
-        ZX24_PAYLOAD[22] = str(open_id)
-        ZX24_PAYLOAD[23] = "4"
-        ZX24_PAYLOAD[24] = "Handheld"
-        ZX24_PAYLOAD[25] = "samsung SM-A155F"
-        ZX24_PAYLOAD[26] = "IND"
-        ZX24_PAYLOAD[29] = str(access_token)
-        ZX24_PAYLOAD[30] = 1
-        ZX24_PAYLOAD[41] = "airtel"
-        ZX24_PAYLOAD[42] = "4G"
-        ZX24_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
-        ZX24_PAYLOAD[60] = 108009
-        ZX24_PAYLOAD[61] = 3859
-        ZX24_PAYLOAD[62] = 5023
-        ZX24_PAYLOAD[64] = 3987
-        ZX24_PAYLOAD[65] = 108009
-        ZX24_PAYLOAD[66] = 3987
-        ZX24_PAYLOAD[67] = 108009
-        ZX24_PAYLOAD[70] = 4
-        ZX24_PAYLOAD[73] = 3
-        ZX24_PAYLOAD[74] = "/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/lib/arm64"
-        ZX24_PAYLOAD[76] = 3
-        ZX24_PAYLOAD[77] = "dd9d4c174e0472d34b7fd34bd5924bc9|/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/base.apk"
-        ZX24_PAYLOAD[78] = 3
-        ZX24_PAYLOAD[79] = 2
-        ZX24_PAYLOAD[81] = "64"
-        ZX24_PAYLOAD[83] = "2019121269"
-        ZX24_PAYLOAD[85] = 3
-        ZX24_PAYLOAD[86] = "OpenGLES2"
-        ZX24_PAYLOAD[87] = 8191
-        ZX24_PAYLOAD[88] = 4
-        ZX24_PAYLOAD[90] = "Coimbatore"
-        ZX24_PAYLOAD[91] = "TN"
-        ZX24_PAYLOAD[92] = 9570
-        ZX24_PAYLOAD[93] = "android"
-        ZX24_PAYLOAD[94] = "KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H"
-        ZX24_PAYLOAD[95] = 111207
-        ZX24_PAYLOAD[96] = '{"cur_rate":null,"support_etc2":false}'
-        ZX24_PAYLOAD[97] = 1
-        ZX24_PAYLOAD[99] = "4"
-        ZX24_PAYLOAD[100] = "4"
-        ZX24_PAYLOAD[104] = 11921
-        ZX24_PAYLOAD[105] = 1
-        ZX24_PAYLOAD[106] = "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87"
-        ZX24_PAYLOAD[107] = "1.6168622e0868ddbd"
+        HUNTER_PAYLOAD[3] = server_time_str
+        HUNTER_PAYLOAD[4] = "free fire"
+        HUNTER_PAYLOAD[5] = 1
+        HUNTER_PAYLOAD[7] = "1.132.21"
+        HUNTER_PAYLOAD[8] = "Android OS 14 / API-34 (UP1A.231005.007/E156BXXS6AYD4)"
+        HUNTER_PAYLOAD[9] = "Handheld"
+        HUNTER_PAYLOAD[10] = "airtel"
+        HUNTER_PAYLOAD[11] = "CarrierDataNetwork"
+        HUNTER_PAYLOAD[12] = 2340
+        HUNTER_PAYLOAD[13] = 1080
+        HUNTER_PAYLOAD[14] = "295"
+        HUNTER_PAYLOAD[15] = "ARM64 FP ASIMD AES | 2200 | 8"
+        HUNTER_PAYLOAD[16] = 5586
+        HUNTER_PAYLOAD[17] = "Mali-G57 MC2"
+        HUNTER_PAYLOAD[18] = "OpenGL ES 3.2 v1.r38p1"
+        HUNTER_PAYLOAD[19] = rand_ad_id
+        HUNTER_PAYLOAD[20] = rand_ip
+        HUNTER_PAYLOAD[21] = "en"
+        HUNTER_PAYLOAD[22] = str(open_id)
+        HUNTER_PAYLOAD[23] = "4"
+        HUNTER_PAYLOAD[24] = "Handheld"
+        HUNTER_PAYLOAD[25] = "samsung SM-A155F"
+        HUNTER_PAYLOAD[26] = "IND"
+        HUNTER_PAYLOAD[29] = str(access_token)
+        HUNTER_PAYLOAD[30] = 1
+        HUNTER_PAYLOAD[41] = "airtel"
+        HUNTER_PAYLOAD[42] = "4G"
+        HUNTER_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
+        HUNTER_PAYLOAD[60] = 108009
+        HUNTER_PAYLOAD[61] = 3859
+        HUNTER_PAYLOAD[62] = 5023
+        HUNTER_PAYLOAD[64] = 3987
+        HUNTER_PAYLOAD[65] = 108009
+        HUNTER_PAYLOAD[66] = 3987
+        HUNTER_PAYLOAD[67] = 108009
+        HUNTER_PAYLOAD[70] = 4
+        HUNTER_PAYLOAD[73] = 3
+        HUNTER_PAYLOAD[74] = "/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/lib/arm64"
+        HUNTER_PAYLOAD[76] = 3
+        HUNTER_PAYLOAD[77] = "dd9d4c174e0472d34b7fd34bd5924bc9|/data/app/~~OlJmIW-Yzl-44x2WnJP4Nw==/com.garena.game.ffi-_eDk_pQQMiFk1YUeqwJBvQ==/base.apk"
+        HUNTER_PAYLOAD[78] = 3
+        HUNTER_PAYLOAD[79] = 2
+        HUNTER_PAYLOAD[81] = "64"
+        HUNTER_PAYLOAD[83] = "2019121269"
+        HUNTER_PAYLOAD[85] = 3
+        HUNTER_PAYLOAD[86] = "OpenGLES2"
+        HUNTER_PAYLOAD[87] = 8191
+        HUNTER_PAYLOAD[88] = 4
+        HUNTER_PAYLOAD[90] = "Coimbatore"
+        HUNTER_PAYLOAD[91] = "TN"
+        HUNTER_PAYLOAD[92] = 9570
+        HUNTER_PAYLOAD[93] = "android"
+        HUNTER_PAYLOAD[94] = "KqsHT54jON6bxITmlrRyOrXWBqKqZ4BoqPzT/mhtriAfRt2dt7gC8pnAJfj11alcEUA5sD8BshSYQhxXT9RFmU6YzcI1FKK4MwxJcF4+kvelPD1H"
+        HUNTER_PAYLOAD[95] = 111207
+        HUNTER_PAYLOAD[96] = '{"cur_rate":null,"support_etc2":false}'
+        HUNTER_PAYLOAD[97] = 1
+        HUNTER_PAYLOAD[99] = "4"
+        HUNTER_PAYLOAD[100] = "4"
+        HUNTER_PAYLOAD[104] = 11921
+        HUNTER_PAYLOAD[105] = 1
+        HUNTER_PAYLOAD[106] = "https://dl-tata.freefireind.in/live/ABHotUpdates/|https://core-tata.freefireind.in/live/ABHotUpdates/|dff941d41e6e3a9e76f05ed71fdc8d87"
+        HUNTER_PAYLOAD[107] = "1.6168622e0868ddbd"
     else:
-        ZX24_PAYLOAD[3] = server_time_str
-        ZX24_PAYLOAD[4] = "free fire"
-        ZX24_PAYLOAD[5] = 1
-        ZX24_PAYLOAD[7] = "1.132.21"
-        ZX24_PAYLOAD[8] = "Android OS 15 / API-35 (HONORLGN-L42/9.0.0.226C636E10R2P2)"
-        ZX24_PAYLOAD[9] = "Handheld"
-        ZX24_PAYLOAD[10] = "airtel"
-        ZX24_PAYLOAD[11] = "CarrierDataNetwork"
-        ZX24_PAYLOAD[12] = 1610
-        ZX24_PAYLOAD[13] = 720
-        ZX24_PAYLOAD[14] = "272"
-        ZX24_PAYLOAD[15] = "ARM64 FP ASIMD AES | 5606 | 8"
-        ZX24_PAYLOAD[16] = 7659
-        ZX24_PAYLOAD[17] = "Adreno (TM) 610"
-        ZX24_PAYLOAD[18] = "OpenGL ES 3.2 V@0615.98 (GIT@0c393b63cf, I94e2bd5684, 1746191168) (Date:05/02/25)"
-        ZX24_PAYLOAD[19] = rand_ad_id
-        ZX24_PAYLOAD[20] = rand_ip
-        ZX24_PAYLOAD[21] = "en"
-        ZX24_PAYLOAD[22] = str(open_id)
-        ZX24_PAYLOAD[23] = "8"
-        ZX24_PAYLOAD[24] = "Handheld"
-        ZX24_PAYLOAD[25] = "HONOR LGN-LX2"
-        ZX24_PAYLOAD[26] = reg
-        ZX24_PAYLOAD[29] = str(access_token)
-        ZX24_PAYLOAD[30] = 1
-        ZX24_PAYLOAD[41] = "airtel"
-        ZX24_PAYLOAD[42] = "2G"
-        ZX24_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
-        ZX24_PAYLOAD[60] = 105308
-        ZX24_PAYLOAD[61] = 77339
-        ZX24_PAYLOAD[62] = 2425
-        ZX24_PAYLOAD[64] = 77467
-        ZX24_PAYLOAD[65] = 105308
-        ZX24_PAYLOAD[66] = 77467
-        ZX24_PAYLOAD[67] = 105308
-        ZX24_PAYLOAD[73] = 2
-        ZX24_PAYLOAD[74] = "/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/lib/arm64"
-        ZX24_PAYLOAD[76] = 1
-        ZX24_PAYLOAD[77] = "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/base.apk"
-        ZX24_PAYLOAD[78] = 3
-        ZX24_PAYLOAD[79] = 2
-        ZX24_PAYLOAD[81] = "64"
-        ZX24_PAYLOAD[83] = "2019121229"
-        ZX24_PAYLOAD[85] = 3
-        ZX24_PAYLOAD[86] = "OpenGLES2"
-        ZX24_PAYLOAD[87] = 4095
-        ZX24_PAYLOAD[88] = 8
-        ZX24_PAYLOAD[90] = "Dhaka"
-        ZX24_PAYLOAD[91] = "C"
-        ZX24_PAYLOAD[92] = 8275
-        ZX24_PAYLOAD[93] = "android"
-        ZX24_PAYLOAD[94] = "KqsHTykz1XBsfccARJSxYfdKw6dK6AInm/WiC1b9HlKGY07MKTY1Ox4IlqPSh0HL7zhh8rOXQaA5iQO8RQnaFYqWqVMogItwQCHAtpYtwIyhWJzQ"
-        ZX24_PAYLOAD[95] = 111207
-        ZX24_PAYLOAD[96] = '{"cur_rate":[60,90,120],"support_etc2":false}'
-        ZX24_PAYLOAD[97] = 1
-        ZX24_PAYLOAD[99] = "4"
-        ZX24_PAYLOAD[100] = "4"
-        ZX24_PAYLOAD[102] = bytes.fromhex("4a00124f025c0f0231")
-        ZX24_PAYLOAD[103] = 1
-        ZX24_PAYLOAD[104] = 44246
-        ZX24_PAYLOAD[105] = 1
-        ZX24_PAYLOAD[106] = "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|ac2c27398b1d5d95a4b6b6e04fa94066"
-        ZX24_PAYLOAD[107] = "1.7808b26c4b1c200c"
+        HUNTER_PAYLOAD[3] = server_time_str
+        HUNTER_PAYLOAD[4] = "free fire"
+        HUNTER_PAYLOAD[5] = 1
+        HUNTER_PAYLOAD[7] = "1.132.21"
+        HUNTER_PAYLOAD[8] = "Android OS 15 / API-35 (HONORLGN-L42/9.0.0.226C636E10R2P2)"
+        HUNTER_PAYLOAD[9] = "Handheld"
+        HUNTER_PAYLOAD[10] = "airtel"
+        HUNTER_PAYLOAD[11] = "CarrierDataNetwork"
+        HUNTER_PAYLOAD[12] = 1610
+        HUNTER_PAYLOAD[13] = 720
+        HUNTER_PAYLOAD[14] = "272"
+        HUNTER_PAYLOAD[15] = "ARM64 FP ASIMD AES | 5606 | 8"
+        HUNTER_PAYLOAD[16] = 7659
+        HUNTER_PAYLOAD[17] = "Adreno (TM) 610"
+        HUNTER_PAYLOAD[18] = "OpenGL ES 3.2 V@0615.98 (GIT@0c393b63cf, I94e2bd5684, 1746191168) (Date:05/02/25)"
+        HUNTER_PAYLOAD[19] = rand_ad_id
+        HUNTER_PAYLOAD[20] = rand_ip
+        HUNTER_PAYLOAD[21] = "en"
+        HUNTER_PAYLOAD[22] = str(open_id)
+        HUNTER_PAYLOAD[23] = "8"
+        HUNTER_PAYLOAD[24] = "Handheld"
+        HUNTER_PAYLOAD[25] = "HONOR LGN-LX2"
+        HUNTER_PAYLOAD[26] = reg
+        HUNTER_PAYLOAD[29] = str(access_token)
+        HUNTER_PAYLOAD[30] = 1
+        HUNTER_PAYLOAD[41] = "airtel"
+        HUNTER_PAYLOAD[42] = "2G"
+        HUNTER_PAYLOAD[57] = "7428b253defc164018c604a1ebbfebdf"
+        HUNTER_PAYLOAD[60] = 105308
+        HUNTER_PAYLOAD[61] = 77339
+        HUNTER_PAYLOAD[62] = 2425
+        HUNTER_PAYLOAD[64] = 77467
+        HUNTER_PAYLOAD[65] = 105308
+        HUNTER_PAYLOAD[66] = 77467
+        HUNTER_PAYLOAD[67] = 105308
+        HUNTER_PAYLOAD[73] = 2
+        HUNTER_PAYLOAD[74] = "/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/lib/arm64"
+        HUNTER_PAYLOAD[76] = 1
+        HUNTER_PAYLOAD[77] = "b8e0cd5e295eee42f5860d3c86e483dd|/data/app/~~vedwAbbHwtiShSYZg7WYSg==/com.dts.freefireth-wUl0d9zHDdl9ByuesHW2xQ==/base.apk"
+        HUNTER_PAYLOAD[78] = 3
+        HUNTER_PAYLOAD[79] = 2
+        HUNTER_PAYLOAD[81] = "64"
+        HUNTER_PAYLOAD[83] = "2019121229"
+        HUNTER_PAYLOAD[85] = 3
+        HUNTER_PAYLOAD[86] = "OpenGLES2"
+        HUNTER_PAYLOAD[87] = 4095
+        HUNTER_PAYLOAD[88] = 8
+        HUNTER_PAYLOAD[90] = "Dhaka"
+        HUNTER_PAYLOAD[91] = "C"
+        HUNTER_PAYLOAD[92] = 8275
+        HUNTER_PAYLOAD[93] = "android"
+        HUNTER_PAYLOAD[94] = "KqsHTykz1XBsfccARJSxYfdKw6dK6AInm/WiC1b9HlKGY07MKTY1Ox4IlqPSh0HL7zhh8rOXQaA5iQO8RQnaFYqWqVMogItwQCHAtpYtwIyhWJzQ"
+        HUNTER_PAYLOAD[95] = 111207
+        HUNTER_PAYLOAD[96] = '{"cur_rate":[60,90,120],"support_etc2":false}'
+        HUNTER_PAYLOAD[97] = 1
+        HUNTER_PAYLOAD[99] = "4"
+        HUNTER_PAYLOAD[100] = "4"
+        HUNTER_PAYLOAD[102] = bytes.fromhex("4a00124f025c0f0231")
+        HUNTER_PAYLOAD[103] = 1
+        HUNTER_PAYLOAD[104] = 44246
+        HUNTER_PAYLOAD[105] = 1
+        HUNTER_PAYLOAD[106] = "https://dl-bs.ggpolarbear.com/live/ABHotUpdates/|https://core-bs.ggpolarbear.com/live/ABHotUpdates/|ac2c27398b1d5d95a4b6b6e04fa94066"
+        HUNTER_PAYLOAD[107] = "1.7808b26c4b1c200c"
 
-    enc_payload = bytes.fromhex(encrypt_aes(create_proto(ZX24_PAYLOAD).hex()))
+    enc_payload = bytes.fromhex(encrypt_aes(create_proto(HUNTER_PAYLOAD).hex()))
     return enc_payload, enc_payload
 
 
@@ -4445,7 +4480,7 @@ def load_accounts():
 # =========================== MAIN ===========================
 async def main():
     global TEAM_BOTS, USER_GAME_UID, CLAN_ID, AUTO_JOIN_CLAN, GEN_NAME_PREFIX
-    print_colored("TZR DEVELOPER")
+    print_colored("HUNTERS GUILD GLORY")
     loop = asyncio.get_running_loop()
 
     async def _ask(prompt: str) -> str:
@@ -4474,14 +4509,14 @@ async def main():
     print_info("Mode: BATTLE ROYALE ONLY")
     print_info(f"GLORY counter resumed: {GLORY_COUNT}")
 
-    #  accounts ensure - kam hain to ZX24 guest banao
+    #  accounts ensure - kam hain to HUNTERS guest banao
     _accs = load_accounts()
     if len(_accs) < TEAM_BOTS:
         _need = TEAM_BOTS - len(_accs)
-        _pfx = await _ask("Bot naam prefix (khali = zx24_): ")
+        _pfx = await _ask("Bot naam prefix (khali = HUNTERS): ")
         if _pfx:
-            GEN_NAME_PREFIX = _pfx if _pfx.endswith("_") else _pfx + "_"
-        print_info(f"[GEN] accounts {len(_accs)}/{TEAM_BOTS} - {_need} naye {GEN_NAME_PREFIX}xxxx accounts ban rahe...")
+            GEN_NAME_PREFIX = _pfx.strip()
+        print_info(f"[GEN] accounts {len(_accs)}/{TEAM_BOTS} - {_need} naye {GEN_NAME_PREFIX}¹.. accounts ban rahe...")
         try:
             _gen = await auto_generate_accounts(_need)
             print_success(f"[GEN] {_gen}/{_need} accounts save hue")
