@@ -1,0 +1,6 @@
+{
+  "name": "Hunters Guild Glory",
+  "description": "HUNTER GUILD GLORY BOT — Free Fire Guild Glory bot with live floating control overlay, HUNTERS superscript guest squads, guild target tracking, and background foreground service with zero API keys.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

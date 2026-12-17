@@ -1,0 +1,24 @@
+<resources>
+    <string name="app_name">Hunters Guild Glory</string>
+    <string name="brand_header">HUNTER GUILD GLORY BOT</string>
+    <string name="notif_channel_name">Hunters Guild Glory Engine</string>
+    <string name="notif_channel_desc">Background squad bot runner for Free Fire guild glory</string>
+    <string name="notif_action_stop">OFF BOT</string>
+    <string name="nav_command">Command</string>
+    <string name="nav_squads">Squads</string>
+    <string name="nav_console">Console</string>
+    <string name="banner_desc">Hunter Guild Glory Bot Cyber Emblem Banner</string>
+    <string name="status_running">ONLINE</string>
+    <string name="status_stopped">OFFLINE</string>
+    <string name="btn_start_bot">START</string>
+    <string name="btn_stop_bot">OFF</string>
+    <string name="btn_floating_toggle">Floating Control</string>
+    <string name="btn_refresh_guild">Refresh Guild</string>
+    <string name="btn_gen_bots">Generate Bots</string>
+    <string name="btn_add_manual">Add UID / Pass</string>
+    <string name="btn_import_json">Import JSON</string>
+    <string name="btn_export_json">Export JSON</string>
+    <string name="btn_clear_logs">Clear</string>
+    <string name="btn_paste_guild">Paste</string>
+    <string name="btn_music_toggle">Aura Music</string>
+</resources>
